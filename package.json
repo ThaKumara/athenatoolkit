@@ -1,0 +1,19 @@
+{
+  "name": "athena",
+  "version": "1.0.0",
+  "description": "ATHENA - print check, scale and colour paint, with ZBrush integration",
+  "main": "main.js",
+  "author": "ATHENA",
+  "scripts": { "start": "electron .", "dist": "node prepare.js && electron-builder --win portable" },
+  "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.1.8" },
+  "compression": "maximum",
+  "electronLanguages": ["en-US"],
+  "build": {
+    "appId": "com.athena.app",
+    "productName": "ATHENA",
+    "files": ["main.js", "preload.js", "app/**/*", "plugin/**/*"],
+    "win": { "target": "portable", "icon": "build/icon.ico" },
+    "portable": { "artifactName": "ATHENA.exe" },
+    "directories": { "output": "dist" }
+  }
+}

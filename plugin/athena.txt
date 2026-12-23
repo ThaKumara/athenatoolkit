@@ -1,0 +1,57 @@
+//ATHENA plugin for ZBrush - sends SubTools to the ATHENA desktop app. No per-user paths inside, so the compiled athena.zsc can be shared with the whole team.
+[VarDef,athMode,0]
+[VarDef,athId,0]
+[VarDef,athName,""]
+[VarDef,athFile,""]
+[VarDef,athActive,0]
+[VarDef,athDoIt,0]
+[VarDef,athSt,0]
+[VarDef,athDll,""]
+[VarDef,athDir,"C:/Users/Public/ATHENA/inbox/"]
+[VarDef,athDummy,"x"]
+
+[RoutineDef,AthenaOpen,
+  [VarSet,athDll,"ZBRUSH_ZSTARTUP\ZPlugs64\AthenaData\athena_launcher.dll"]
+  [If,[FileExists,[Var,athDll]],
+    [FileExecute,[Var,athDll],"Open",#athDummy]
+  ,
+    [Note,"ATHENA launcher DLL not found. Open ATHENA and press Install plugin automatically."]
+  ]
+]
+
+[RoutineDef,AthenaExportOne,
+  [VarSet,athName,[IGetTitle,Tool:Item Info]]
+  [VarSet,athFile,[StrMerge,athDir,"zb",athId,"__",[SubToolGetActiveIndex],"_",athName,".obj"]]
+  [FileNameSetNext,athFile]
+  [IPress,Tool:Export]
+]
+
+//athMode: 0 = selected SubTool, 1 = visible SubTools, 2 = all SubTools
+[RoutineDef,AthenaSend,
+  [VarSet,athId,athId+1]
+  [VarSet,athActive,[SubToolGetActiveIndex]]
+  [If,athMode==0,
+    [RoutineCall,AthenaExportOne]
+  ,
+    [Loop,[SubToolGetCount],
+      [SubToolSelect,[Val,i]]
+      [VarSet,athSt,[SubToolGetStatus,[Val,i]]]
+      [VarSet,athDoIt,0]
+      [If,athMode==2,[VarSet,athDoIt,1]]
+      [If,([Val,athSt]&1 == 1),[VarSet,athDoIt,1]]
+      [If,athDoIt==1,[RoutineCall,AthenaExportOne]]
+    ,i]
+    [SubToolSelect,athActive]
+  ]
+  [RoutineCall,AthenaOpen]
+]
+
+[ISubPalette,"ZPlugin:Athena"]
+[IButton,"ZPlugin:Athena:Send Selected","Send the selected SubTool to ATHENA",
+  [VarSet,athMode,0][RoutineCall,AthenaSend]]
+[IButton,"ZPlugin:Athena:Send Visible","Send all visible SubTools to ATHENA",
+  [VarSet,athMode,1][RoutineCall,AthenaSend]]
+[IButton,"ZPlugin:Athena:Send All","Send every SubTool to ATHENA",
+  [VarSet,athMode,2][RoutineCall,AthenaSend]]
+[IButton,"ZPlugin:Athena:Open Athena","Open the ATHENA app",
+  [RoutineCall,AthenaOpen]]
