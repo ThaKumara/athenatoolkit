@@ -109,7 +109,20 @@ ipcMain.handle('zb:pick', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Select the ZBrush ZPlugs64 folder', properties: ['openDirectory'] });
   return r.canceled ? null : { results: [await installTo(r.filePaths[0])] };
 });
-ipcMain.on('zb:ready', () => { ready = true; scan(); flush(); });
+/* auto update from GitHub Releases (installed version only): the page shows a button once the download is done */
+let updater = null, updateVersion = null;
+function sendUpdate() { if (ready && win && updateVersion) win.webContents.send('up:ready', updateVersion); }
+function checkUpdates() {
+  if (!app.isPackaged) return;
+  updater = require('electron-updater').autoUpdater;
+  updater.on('error', e => { if (win) win.setProgressBar(-1); console.warn('Update check failed:', e.message); });
+  updater.on('download-progress', p => { if (win) win.setProgressBar(p.percent / 100); });
+  updater.on('update-downloaded', info => { if (win) win.setProgressBar(-1); updateVersion = info.version; sendUpdate(); });
+  const check = () => updater.checkForUpdates().catch(() => {});
+  check(); setInterval(check, 30 * 60 * 1000);
+}
+ipcMain.on('up:install', () => { if (updater && updateVersion) updater.quitAndInstall(true, true); });
+ipcMain.on('zb:ready', () => { ready = true; scan(); flush(); sendUpdate(); });
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -121,7 +134,7 @@ else {
     win = new BrowserWindow({ width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0b0708', title: 'ATHENA', show: false, autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false } });
     win.loadFile(path.join(__dirname, 'app', 'index.html'));
-    win.once('ready-to-show', () => { win.show(); win.focus(); });
+    win.once('ready-to-show', () => { win.show(); win.focus(); checkUpdates(); });
     let t; try { fs.watch(INBOX, () => { clearTimeout(t); t = setTimeout(scan, 250); }); } catch {}
   });
   app.on('window-all-closed', () => app.quit());

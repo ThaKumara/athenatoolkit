@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('athena', {
   blPick: () => ipcRenderer.invoke('bl:pick'),
   manual: () => ipcRenderer.invoke('zb:manual'),
   onFiles: cb => ipcRenderer.on('zb:files', (_, f) => cb(f)),
+  onUpdate: cb => ipcRenderer.on('up:ready', (_, v) => cb(v)),
+  installUpdate: () => ipcRenderer.send('up:install'),
   ready: () => ipcRenderer.send('zb:ready')
 });
