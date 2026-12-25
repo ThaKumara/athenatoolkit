@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ATHENA · Print Check</title>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<script src="three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
 @font-face{font-family:"Grapixoso";src:url("fonts/grapixoso_regular.ttf") format("truetype");font-display:swap}
 .brand{font:400 26px/1 "Grapixoso",sans-serif;letter-spacing:.06em;color:var(--lime);align-self:center;margin:0 6px 0 10px;user-select:none}
@@ -360,6 +360,7 @@ input.rn{width:100%;min-width:0;font:inherit;padding:4px 8px;border-radius:8px;b
     <h2 id="imptitle" aria-live="polite">Importing model</h2>
     <div class="muted" id="impname"></div>
     <div class="impbar"><div id="impfill"></div></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px"><button id="impcancel">Cancel</button></div>
   </div>
 </div>
 <script>
@@ -816,16 +817,43 @@ function parseOBJ(t){
   return gr.filter(g=>g.o.length>=9).map(g=>({name:g.name,pos:Float32Array.from(g.o),col:hasC?Float32Array.from(g.c,x=>x*sc):undefined}));
 }
 /* imports run one batch at a time so the counter stays right */
-let impChain=Promise.resolve(),impTotal=0,impDone=0;
+let impChain=Promise.resolve(),impTotal=0,impDone=0,impGen=0,impAdded=[],impAbort=null;
+/* parse in a worker so the window stays clickable and Cancel can stop a big file */
+let parseURL=null;
+function parseInBackground(buf,isObj){
+  const direct=()=>isObj?parseOBJ(new TextDecoder().decode(buf)):parseSTL(buf);
+  let w;
+  try{
+    parseURL=parseURL||URL.createObjectURL(new Blob([parseSTL.toString()+'\n'+parseOBJ.toString()+
+      '\nonmessage=e=>{try{const d=e.data;postMessage({r:d.isObj?parseOBJ(new TextDecoder().decode(d.buf)):parseSTL(d.buf)});}catch(err){postMessage({err:1});}};'],{type:'text/javascript'}));
+    w=new Worker(parseURL);
+  }catch(e){return Promise.resolve(direct());}
+  return new Promise((res,rej)=>{
+    const end=()=>{w.terminate();impAbort=null;};
+    impAbort=()=>{end();rej(new Error('cancelled'));};
+    w.onmessage=e=>{end();e.data.err?rej(new Error('parse')):res(e.data.r);};
+    w.onerror=e=>{e.preventDefault();end();try{res(direct());}catch(x){rej(x);}};
+    w.postMessage({buf,isObj});
+  });
+}
+function cancelImport(){
+  if($('#imp').hidden)return;
+  impGen++;
+  if(impAbort)impAbort();
+  impAdded.filter(p=>parts.includes(p)).forEach(removePart);   /* undo what this import already added */
+  impAdded=[];impTotal=impDone=0;$('#imp').hidden=true;
+  renderOutliner();updateUI();
+}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));   /* not rAF: it pauses while the window is in the background */
 function openFiles(files){
   if(!files.length)return Promise.resolve([]);
   impTotal+=files.length;
-  const job=impChain.then(()=>importBatch(files));
-  impChain=job.catch(()=>{}).then(()=>{if(impDone>=impTotal){impTotal=impDone=0;$('#imp').hidden=true;}});
+  const gen=impGen;
+  const job=impChain.then(()=>gen===impGen?importBatch(files,gen):[]);
+  impChain=job.catch(()=>{}).then(()=>{if(gen===impGen&&impDone>=impTotal){impTotal=impDone=0;impAdded=[];$('#imp').hidden=true;}});
   return job;
 }
-async function importBatch(files){
+async function importBatch(files,gen){
   const bad=[];
   const first=!parts.length,before=parts.length;
   for(const f of files){
@@ -834,24 +862,30 @@ async function importBatch(files){
     $('#impname').textContent=f.name;
     $('#impfill').style.width=(impDone/impTotal*100)+'%';
     await wait(40);   /* let the popup paint before the heavy parsing */
+    if(gen!==impGen)return [];
     const base=f.name.replace(/\.[^.]+$/,'');
     try{
       const buf=await f.arrayBuffer();
-      let list;
-      if(f.name.toLowerCase().endsWith('.obj')){
-        list=parseOBJ(new TextDecoder().decode(buf));
-        if(list.length===1)list[0].name=base;
-      }else{const pos=parseSTL(buf);list=pos.length>=9?[{name:base,pos}]:[];}
+      if(gen!==impGen)return [];
+      const isObj=f.name.toLowerCase().endsWith('.obj');
+      let list=await parseInBackground(buf,isObj);
+      if(gen!==impGen)return [];
+      if(isObj){if(list.length===1)list[0].name=base;}
+      else list=list.length>=9?[{name:base,pos:list}]:[];
       if(!list.length)throw 0;
+      const n=parts.length;
       list.forEach(g=>addPart(g.pos,g.name,g.col));
-    }catch(e){bad.push(f.name);}
+      impAdded.push(...parts.slice(n));
+    }catch(e){if(gen!==impGen)return [];bad.push(f.name);}
     impDone++;
   }
   $('#impfill').style.width=(impDone/impTotal*100)+'%';
   await wait(250);
+  if(gen!==impGen)return [];
   $('#note').textContent=bad.length?`Couldn’t read triangles from: ${bad.join(', ')}. Use binary or ASCII STL, or OBJ.`:'';
   if(first){zm=1;pan=[0,0,0];}
   renderOutliner();updateUI();
+  if(impDone>=impTotal){impTotal=impDone=0;impAdded=[];$('#imp').hidden=true;}   /* reset before the caller can start the next import */
   return parts.slice(before);
 }
 
@@ -952,6 +986,8 @@ async function save(){
 }
 
 /* events */
+$('#impcancel').onclick=cancelImport;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelImport();});
 ['dragover','drop'].forEach(t=>$('#imp').addEventListener(t,e=>e.preventDefault()));
 $('#open').onclick=$('#open2').onclick=()=>$('#file').click();
 $('#file').onchange=e=>{openFiles([...e.target.files]);e.target.value='';};
